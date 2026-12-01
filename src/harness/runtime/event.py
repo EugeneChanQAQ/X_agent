@@ -182,6 +182,75 @@ class ModelFailedData(EventData):
 
     error_message: str
 
+class RunStartedData(EventData):
+    """一次 Run 开始，记录所属会话。"""
+    session_id: NonBlankString
+
+class RunFinishedData(EventData):
+    """一次 Run 结束，记录最终状态和停止原因。"""
+    status: Literal[
+        "stopped",
+        "completed",
+        "failed",
+    ]
+
+    stop_reason: Literal[
+        "completed",
+        "max_steps",
+        "output_truncated",
+        "error",
+    ]
+
+    # 导致 Run 失败的调用；无法关联具体调用时为 None。
+    failed_operation_id: NonBlankString | None = None
+
+    error_type: NonBlankString | None = None
+    error_message: str | None = None
+
+    @model_validator(mode="after")
+    def validate_outcome(self) -> "RunFinishedData":
+        if self.status == "completed":
+            if self.stop_reason != "completed":
+                raise ValueError(
+                    "completed 状态的 stop_reason 必须为 completed。"
+                )
+
+        elif self.status == "stopped":
+            if self.stop_reason not in (
+                "max_steps",
+                "output_truncated",
+            ):
+                raise ValueError(
+                    "stopped 状态的 stop_reason 必须为 "
+                    "max_steps 或 output_truncated。"
+                )
+
+        else:
+            # status == "failed"
+            if self.stop_reason != "error":
+                raise ValueError(
+                    "failed 状态的 stop_reason 必须为 error。"
+                )
+
+            if self.error_type is None or self.error_message is None:
+                raise ValueError(
+                    "failed 状态必须提供 error_type 和 error_message。"
+                )
+
+            return self
+
+        # completed 和 stopped 都不应携带失败信息。
+        if (
+            self.failed_operation_id is not None
+            or self.error_type is not None
+            or self.error_message is not None
+        ):
+            raise ValueError(
+                "completed 和 stopped 状态不能携带失败信息。"
+            )
+
+        return self
+
 EVENT_DATA_MODELS: dict[RunEventType, type[EventData]] = {
     "tool.started": ToolStartedData,
     "tool.succeeded": ToolSucceededData,
@@ -189,4 +258,6 @@ EVENT_DATA_MODELS: dict[RunEventType, type[EventData]] = {
     "model.started": ModelStartedData,
     "model.succeeded": ModelSucceededData,
     "model.failed": ModelFailedData,
+    "run.started": RunStartedData,
+    "run.finished": RunFinishedData,
 }
