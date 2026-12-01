@@ -10,6 +10,9 @@ from pydantic import (
     JsonValue,
 )
 
+from harness.provider.models import LLMResponse, ToolCall
+
+
 
 RunEventType = Literal[
     "run.started",
@@ -75,12 +78,6 @@ class ToolFailedData(EventData):
 
     error_message: str
 
-EVENT_DATA_MODELS: dict[RunEventType, type[EventData]] = {
-    "tool.started": ToolStartedData,
-    "tool.succeeded": ToolSucceededData,
-    "tool.failed": ToolFailedData,
-}
-
 
 class RunEvent(BaseModel):
     """一次 Run 中发生的一条执行事件。"""
@@ -141,3 +138,55 @@ class RunEvent(BaseModel):
         self.data = validated_data.model_dump(mode="json")
 
         return self
+
+class ModelStartedData(EventData):
+    """开始一次模型调用"""
+    model: NonBlankString
+
+class ModelSucceededData(EventData):
+    """模型调用成功返回，保存响应和耗时。"""
+    duration_ms: float = Field(
+        ge=0,
+        strict=True,
+        allow_inf_nan=False,
+    )
+
+    finish_reason: Literal[
+        "stop",
+        "length",
+        "tool_calls",
+    ]
+
+    content: str | None = None # 模型请求调用工具时，可以没有文字内容
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    usage: dict[str, JsonValue] | None = None
+
+    @model_validator(mode="after")
+    def validate_response(self) -> "ModelSucceededData":
+        LLMResponse(
+            content=self.content,
+            tool_calls=self.tool_calls,
+            finish_reason=self.finish_reason,
+            usage=self.usage,
+        )
+        return self
+
+class ModelFailedData(EventData):
+    """模型调用失败，保存耗时和异常。"""
+    duration_ms: float = Field(
+        ge=0,
+        strict=True,
+        allow_inf_nan=False,
+    )
+    error_type: NonBlankString
+
+    error_message: str
+
+EVENT_DATA_MODELS: dict[RunEventType, type[EventData]] = {
+    "tool.started": ToolStartedData,
+    "tool.succeeded": ToolSucceededData,
+    "tool.failed": ToolFailedData,
+    "model.started": ModelStartedData,
+    "model.succeeded": ModelSucceededData,
+    "model.failed": ModelFailedData,
+}
