@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Literal, Annotated
 
 from pydantic import (
     BaseModel,
@@ -21,6 +21,66 @@ RunEventType = Literal[
     "tool.succeeded",
     "tool.failed",
 ]
+
+# 添加复用的校验规则，给 tool 三个类复用字段校验
+NonBlankString = Annotated[
+    str,
+    Field(min_length=1, pattern=r"\S"),
+]
+
+class EventData(BaseModel):
+    """事件具体数据的公共配置"""
+    model_config = ConfigDict(
+        extra="forbid",
+        allow_inf_nan=False,
+    )
+
+class ToolStartedData(EventData):
+    """执行器开始处理一次工具调用"""
+
+    tool_name: NonBlankString
+    tool_call_id: NonBlankString
+
+    # 工具没有参数也应该传入{}
+    tool_input: dict[str, JsonValue]
+
+class ToolSucceededData(EventData):
+    """工具调用成功，记录实际返回给模型的内容。"""
+
+    duration_ms: float = Field(
+        ge=0,
+        strict=True,
+        allow_inf_nan=False,
+    )
+
+    # 空字符也可能是合法的工具结果
+    content: str
+
+class ToolFailedData(EventData):
+    """工具调用失败，记录失败阶段和异常。"""
+
+    duration_ms: float = Field(
+        ge=0,
+        strict=True,
+        allow_inf_nan=False,
+    )
+
+    stage: Literal[
+        "validation",
+        "execution",
+        "result_validation",
+    ]
+
+    error_type: NonBlankString
+
+    error_message: str
+
+EVENT_DATA_MODELS: dict[RunEventType, type[EventData]] = {
+    "tool.started": ToolStartedData,
+    "tool.succeeded": ToolSucceededData,
+    "tool.failed": ToolFailedData,
+}
+
 
 class RunEvent(BaseModel):
     """一次 Run 中发生的一条执行事件。"""
@@ -64,5 +124,20 @@ class RunEvent(BaseModel):
 
             if self.operation_id is None:
                 raise ValueError("模型和工具调用事件必须提供 operation_id。")
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_event_data(self) -> "RunEvent":
+        data_model = EVENT_DATA_MODELS.get(self.event_type) # 本阶段只定义了三种工具事件的数据模型 后续补齐
+
+        if data_model is None:
+            return self
+
+        # 按 event_type 选择对应的模型，校验 data
+        validated_data = data_model.model_validate(self.data)
+
+        # 校验后转换回字典，保持 RunEvent.data 的统一结构。
+        self.data = validated_data.model_dump(mode="json")
 
         return self
