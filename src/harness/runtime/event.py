@@ -79,66 +79,6 @@ class ToolFailedData(EventData):
     error_message: str
 
 
-class RunEvent(BaseModel):
-    """一次 Run 中发生的一条执行事件。"""
-    # 拒绝未定义字段，及时发现字段名拼写错误
-    model_config = ConfigDict(extra="forbid")
-
-    run_id: str = Field(min_length=1)
-    seq: int = Field(ge=1, strict=True)
-    event_type: RunEventType
-    occurred_at: AwareDatetime
-    step: int | None = Field(default=None, ge=1, strict=True)
-    #同一次调用开始、成功或失败事件共享这个id
-    operation_id: str | None = Field(default=None, min_length=1)
-    # 具体事件数据，下一步再按事件类型细化结构。
-    data: dict[str, JsonValue]
-
-    @field_validator("run_id", "operation_id")
-    @classmethod
-    def validate_identifier(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("标识符不能是空白字符串。")
-        return value
-
-    @model_validator(mode="after")
-    def validate_event_context(self) -> "RunEvent":
-        is_run_event = self.event_type in (
-            "run.started",
-            "run.finished",
-        )
-
-        if is_run_event:
-            if self.step is not None:
-                raise ValueError("run 级事件的 step 必须为 None。")
-
-            if self.operation_id is not None:
-                raise ValueError("run 级事件的 operation_id 必须为 None。")
-
-        else:
-            if self.step is None:
-                raise ValueError("模型和工具调用事件必须提供 step。")
-
-            if self.operation_id is None:
-                raise ValueError("模型和工具调用事件必须提供 operation_id。")
-
-        return self
-
-    @model_validator(mode="after")
-    def validate_event_data(self) -> "RunEvent":
-        data_model = EVENT_DATA_MODELS.get(self.event_type) # 本阶段只定义了三种工具事件的数据模型 后续补齐
-
-        if data_model is None:
-            return self
-
-        # 按 event_type 选择对应的模型，校验 data
-        validated_data = data_model.model_validate(self.data)
-
-        # 校验后转换回字典，保持 RunEvent.data 的统一结构。
-        self.data = validated_data.model_dump(mode="json")
-
-        return self
-
 class ModelStartedData(EventData):
     """开始一次模型调用"""
     model: NonBlankString
@@ -248,6 +188,69 @@ class RunFinishedData(EventData):
             raise ValueError(
                 "completed 和 stopped 状态不能携带失败信息。"
             )
+
+        return self
+
+
+class RunEvent(BaseModel):
+    """一次 Run 中发生的一条执行事件。"""
+    # 拒绝未定义字段，及时发现字段名拼写错误
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str = Field(min_length=1)
+    seq: int = Field(ge=1, strict=True)
+    event_type: RunEventType
+    occurred_at: AwareDatetime
+    step: int | None = Field(default=None, ge=1, strict=True)
+    #同一次调用开始、成功或失败事件共享这个id
+    operation_id: str | None = Field(default=None, min_length=1)
+    # 具体事件数据，下一步再按事件类型细化结构。
+    data: dict[str, JsonValue]
+
+    @field_validator("run_id", "operation_id")
+    @classmethod
+    def validate_identifier(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("标识符不能是空白字符串。")
+        return value
+
+    @model_validator(mode="after")
+    def validate_event_context(self) -> "RunEvent":
+        is_run_event = self.event_type in (
+            "run.started",
+            "run.finished",
+        )
+
+        if is_run_event:
+            if self.step is not None:
+                raise ValueError("run 级事件的 step 必须为 None。")
+
+            if self.operation_id is not None:
+                raise ValueError("run 级事件的 operation_id 必须为 None。")
+
+        else:
+            if self.step is None:
+                raise ValueError("模型和工具调用事件必须提供 step。")
+
+            if self.operation_id is None:
+                raise ValueError("模型和工具调用事件必须提供 operation_id。")
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_event_data(self) -> "RunEvent":
+        data_model = EVENT_DATA_MODELS.get(self.event_type) # 本阶段只定义了三种工具事件的数据模型 后续补齐
+
+        if data_model is None:
+            raise ValueError(
+                f"事件类型未配置数据模型：{self.event_type}"
+            )
+
+        # 按 event_type 选择对应的模型，校验 data
+        validated_data = data_model.model_validate(self.data)
+
+        # 校验后转换回字典，保持 RunEvent.data 的统一结构。
+        self.data = validated_data.model_dump(mode="json")
 
         return self
 
