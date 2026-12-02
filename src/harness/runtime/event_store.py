@@ -62,8 +62,14 @@ class JsonEventStore:
             file.seek(0,2)
 
             if file.tell() > 0:
-                if file.tell(-1, 2) != b"\n":
-                    raise ValueError(f"事件文件末尾缺少换行符，拒绝追加：{path}")
+                # 非空文件的最后一个字节必须是换行符。
+                file.seek(-1, 2)
+
+                if file.read(1) != b"\n":
+                    raise ValueError(
+                        f"事件文件末尾缺少换行符，拒绝追加：{path}"
+                    )
+
             file.write(content)
         # 退出 with 时关闭文件，并刷新 Python 的文件缓冲。
 
