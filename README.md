@@ -1,4 +1,4 @@
-# My Harness System
+# X Harness System
 
 一个用 Python 从零构建的个人 Agent Harness 项目。
 
