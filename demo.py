@@ -20,6 +20,7 @@ from harness.tool.read_web import ReadWebTool
 from harness.tool.executor import ToolExecutor
 from harness.session.models import SessionRecord
 from harness.session.store import JsonSessionStore
+from harness.runtime.event_store import JsonEventStore
 
 
 async def main() -> None:
@@ -89,7 +90,12 @@ async def main() -> None:
         )
 
         store = JsonRunStore(project_path / "data" / "runs")
-        runtime = AgentRuntime(loop=loop, store=store)
+        event_store = JsonEventStore(project_path / "data" / "events")
+        runtime = AgentRuntime(
+            loop=loop,
+            store=store,
+            event_store=event_store,
+        )
 
         # 会话只创建一次，负责跨 Run 保存历史。
         # 20261117 更新 ChatSession，接入 JsonSessionStore，支持跨进程保存历史。

@@ -4,6 +4,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 from harness.provider.deepseek_provider import DeepSeekProvider
+from harness.runtime.event_store import MemoryEventStore
 from harness.runtime.loop import AgentLoop
 from harness.runtime.runtime import AgentRuntime
 from harness.runtime.store import MemoryStore
@@ -92,5 +93,6 @@ def build_runtime(responses, *, tool=None, max_steps=5, store=None):
     runtime = AgentRuntime(
         loop=AgentLoop(DeepSeekProvider(client), ToolExecutor([tool]), max_steps),
         store=store,
+        event_store=MemoryEventStore(),
     )
     return runtime, client, tool, store

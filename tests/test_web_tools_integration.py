@@ -7,6 +7,7 @@ import httpx
 
 from harness.provider.deepseek_provider import DeepSeekProvider
 from harness.provider.models import LLMRequest, Message
+from harness.runtime.event_store import MemoryEventStore
 from harness.runtime.loop import AgentLoop
 from harness.runtime.runtime import AgentRuntime
 from harness.tool.executor import ToolExecutor
@@ -42,6 +43,7 @@ class TestWebToolsIntegration(unittest.IsolatedAsyncioTestCase):
             tools = [WebSearchTool(client, "test-key"), ReadWebTool(client, "test-key")]
             runtime = AgentRuntime(
                 AgentLoop(DeepSeekProvider(model), ToolExecutor(tools), max_steps=3), store,
+                event_store=MemoryEventStore(),
             )
             record = await runtime.run(LLMRequest(
                 model="test-model", messages=[Message(role="user", content="搜索并阅读资料")],
@@ -90,6 +92,7 @@ class TestWebToolsIntegration(unittest.IsolatedAsyncioTestCase):
                     tool = tool_class(client, "test-key")
                     runtime = AgentRuntime(
                         AgentLoop(DeepSeekProvider(model), ToolExecutor([tool])), store,
+                        event_store=MemoryEventStore(),
                     )
                     record = await runtime.run(LLMRequest(
                         model="test-model", messages=[Message(role="user", content="获取资料")],
