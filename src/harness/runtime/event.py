@@ -239,7 +239,7 @@ class RunEvent(BaseModel):
 
     @model_validator(mode="after")
     def validate_event_data(self) -> "RunEvent":
-        data_model = EVENT_DATA_MODELS.get(self.event_type) # 本阶段只定义了三种工具事件的数据模型 后续补齐
+        data_model = EVENT_DATA_MODELS.get(self.event_type) # 本阶段只定义了三种工具事件的数据模型 后续补齐。已补齐
 
         if data_model is None:
             raise ValueError(
