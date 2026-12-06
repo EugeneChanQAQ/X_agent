@@ -4,11 +4,11 @@ from datetime import  datetime, timezone
 from .models import RunRecord
 from harness.runtime.event import RunFinishedData
 from harness.runtime.run_recorder import EventRecordingError, RunRecorder
-from harness.runtime.models import RunRecord
 from harness.runtime.event_store import JsonEventStore, MemoryEventStore
 from harness.provider.models import LLMRequest
 from harness.runtime.store import MemoryStore, JsonRunStore
 from harness.runtime.loop import AgentLoop
+from harness.runtime.errors import OperationExecutionError
 
 class AgentRuntime:
     def __init__(self, loop: AgentLoop, store: JsonRunStore | MemoryStore, *, event_store: JsonEventStore | MemoryEventStore) -> None:
@@ -43,14 +43,24 @@ class AgentRuntime:
         )
 
         try:
-            result = await self.loop.run(request)
+            result = await self.loop.run(
+                request,
+                recorder=recorder,
+            )
 
         except EventRecordingError:
             # 后续 loop 接入事件记录后，
             # 记录失败必须向外传播
             raise
-        
+
         except Exception as exc:
+            if isinstance(exc, OperationExecutionError):
+                original_error = exc.original_error
+                failed_operation_id = exc.operation_id
+            else:
+                original_error = exc
+                failed_operation_id = None
+
             final_record = RunRecord(
                 run_id=run_id,
                 session_id=session_id,
@@ -58,15 +68,15 @@ class AgentRuntime:
                 status="failed",
                 started_at=start_time,
                 finished_at=datetime.now(timezone.utc),
-                error=f"{type(exc).__name__}: {exc}"
+                error=f"{type(original_error).__name__}: {original_error}",
             )
 
             event_data = RunFinishedData(
                 status="failed",
                 stop_reason="error",
-                error_type=type(exc).__name__,
-                error_message=str(exc),
-                failed_operation_id=None,
+                error_type=type(original_error).__name__,
+                error_message=str(original_error),
+                failed_operation_id=failed_operation_id,
             )
 
             # 在处理原始异常期间完成保存，

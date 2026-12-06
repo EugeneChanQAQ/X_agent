@@ -1,5 +1,10 @@
+from time import perf_counter
+
 from harness.runtime.models import LoopResult
 from harness.provider.models import LLMRequest, Message, ToolMessage
+from harness.runtime.run_recorder import RunRecorder
+from harness.runtime.run_recorder import EventRecordingError
+from harness.runtime.errors import OperationExecutionError
 
 class AgentLoop:
     def __init__(self, provider, tool_executor, max_steps: int = 10):
@@ -10,7 +15,12 @@ class AgentLoop:
         self.tool_executor = tool_executor
         self.max_steps = max_steps
 
-    async def run(self, request: LLMRequest) -> LoopResult:
+    async def run(
+            self,
+            request: LLMRequest,
+            *,
+            recorder: RunRecorder,
+            ) -> LoopResult:
 
         working_request = request.model_copy(deep=True)
         messages: list[Message | ToolMessage] = working_request.messages
@@ -18,7 +28,7 @@ class AgentLoop:
             tool.name for tool in working_request.tools
         )
 
-        for _ in range(self.max_steps):
+        for step in range(1, self.max_steps+1):
             # 用当前消息构建本轮请求
             # 调用provider
             # 检查响应并追加 assistant 消息
@@ -28,8 +38,66 @@ class AgentLoop:
                 messages=messages,
                 tools=working_request.tools,
             )
+            operation_id = recorder.new_operation_id()
 
-            response = await self.provider.generate(current_request)
+            # 开始事件保存成功后，再调用 provider
+            await recorder.record(
+                "model.started",
+                {"model": current_request.model},
+                step=step,
+                operation_id=operation_id
+            )
+
+            # 耗时覆盖 generate()，不包含事件存储时间
+            started = perf_counter()
+
+            try:
+                response = await self.provider.generate(current_request)
+            except EventRecordingError:
+                # 记录故障继续向上传播，不归类为模型执行失败
+                raise
+
+            except Exception as exc:
+                duration_ms = (perf_counter() - started) * 1000
+
+                await recorder.record(
+                    "model.failed",
+                    {
+                        "duration_ms": duration_ms,
+                        "error_type": type(exc).__name__,
+                        "error_message": str(exc)
+                    },
+                    step=step,
+                    operation_id=operation_id
+                )
+
+                # 失败事件写入成功后，把调用信息交给 Runtime
+                raise OperationExecutionError(
+                    operation_id=operation_id,
+                    original_error=exc
+                ) from exc
+            
+            else:
+                duration_ms = (perf_counter() - started) * 1000
+
+            # 放在 Provider 的 try/except 外，
+            # 避免把保存失败记成模型执行失败。
+            await recorder.record(
+                "model.succeeded",
+                {
+                    "duration_ms": duration_ms,
+                    "finish_reason": response.finish_reason,
+                    "content": response.content,
+                    "tool_calls": [
+                        call.model_dump(mode="json")
+                        for call in response.tool_calls
+                    ],
+                    "usage": response.usage,
+                },
+                step=step,
+                operation_id=operation_id,
+            )
+            
 
             # finish_reason 为 length 时，v1.0 先简单处理 LoopResult的信息
             # 这里注意要放在messages.append前面，不然可能会导致截断的 message 流入占用上下文且影响模型（具体看 Runtime 如何复用）
