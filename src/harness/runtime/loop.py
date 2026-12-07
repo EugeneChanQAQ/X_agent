@@ -140,7 +140,12 @@ class AgentLoop:
                 tool_list = response.tool_calls
 
                 for tool_call in tool_list:
-                    tool_message = await self.tool_executor.execute(tool_call, allowed_tool_names=allowed_tool_names)
+                    tool_message = await self.tool_executor.execute(
+                        tool_call,
+                        allowed_tool_names=allowed_tool_names,
+                        recorder=recorder,
+                        step=step,
+                        )
                     messages.append(tool_message)
 
         # 超过最大循环次数，返回 LoopResult

@@ -7,6 +7,9 @@ import httpx
 from jsonschema.exceptions import ValidationError
 
 from harness.provider.models import ToolCall
+from harness.runtime.errors import OperationExecutionError
+from harness.runtime.event_store import MemoryEventStore
+from harness.runtime.run_recorder import RunRecorder
 from harness.tool.executor import ToolExecutor
 from harness.tool.web_search import WebSearchTool
 
@@ -82,11 +85,37 @@ class TestWebSearchTool(unittest.IsolatedAsyncioTestCase):
             {"query": "测试", "unexpected": True},
         ]
         for arguments in cases:
-            with self.subTest(arguments=arguments), self.assertRaises(ValidationError):
-                await executor.execute(
-                    ToolCall(tool_call_id="search-1", tool_name="web_search",
-                             tool_input=arguments),
-                    allowed_tool_names=frozenset({"web_search"}),
+            with self.subTest(arguments=arguments):
+                events = MemoryEventStore()
+                recorder = RunRecorder("test-run", events)
+
+                with self.assertRaises(OperationExecutionError) as caught:
+                    await executor.execute(
+                        ToolCall(tool_call_id="search-1", tool_name="web_search",
+                                 tool_input=arguments),
+                        allowed_tool_names=frozenset({"web_search"}),
+                        recorder=recorder,
+                        step=1,
+                    )
+
+                self.assertIsInstance(
+                    caught.exception.original_error, ValidationError
+                )
+                self.assertIs(
+                    caught.exception.__cause__, caught.exception.original_error
+                )
+                loaded = await events.list_events("test-run")
+                self.assertEqual(
+                    [event.event_type for event in loaded],
+                    ["tool.started", "tool.failed"],
+                )
+                self.assertEqual([event.step for event in loaded], [1, 1])
+                self.assertEqual(loaded[-1].data["stage"], "validation")
+                self.assertEqual(
+                    loaded[0].operation_id, loaded[-1].operation_id
+                )
+                self.assertEqual(
+                    caught.exception.operation_id, loaded[-1].operation_id
                 )
         self.assertEqual(self.requests, [])
 

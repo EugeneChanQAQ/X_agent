@@ -3,9 +3,12 @@
 from typing import Any, Protocol
 
 from jsonschema import validate
+from time import perf_counter
 
 from harness.provider.models import ToolMessage, ToolCall
 from harness.tool.models import ToolDefinition
+from harness.runtime.errors import OperationExecutionError
+from harness.runtime.run_recorder import RunRecorder, EventRecordingError
 
 
 class ExecutableTool(Protocol):
@@ -28,34 +31,102 @@ class ToolExecutor:
 
             self._tools[name] = tool
 
-    async def execute(self, call: ToolCall, *, allowed_tool_names: frozenset[str]) -> ToolMessage:
-        if call.tool_name not in allowed_tool_names:
-            raise PermissionError(f"本次执行不允许使用工具：{call.tool_name}")
-        
-        tool = self._tools.get(call.tool_name)
+    async def execute(
+            self,
+            call: ToolCall,
+            *,
+            allowed_tool_names: frozenset[str],
+            recorder: RunRecorder,
+            step: int,
+            ) -> ToolMessage:
 
-        if tool is None:
-            raise ValueError(f"未注册的工具：{call.tool_name}")
+        operation_id = recorder.new_operation_id()
 
-        # 校验调用 tool 的参数类型和规格是否符合
-        validate_tool_input(
-            arguments=call.tool_input,
-            schema=tool.definition.input_schema
+        # 开始事件覆盖整个处理过程
+        await recorder.record(
+            "tool.started",
+            {
+                "tool_name": call.tool_name,
+                "tool_call_id": call.tool_call_id,
+                "tool_input": call.tool_input,
+            },
+            step=step,
+            operation_id=operation_id,
         )
 
-        content = await tool.execute(call.tool_input)
-        # tips：直接传入tool_input不会检查参数是否符合input_schema
-        # 需要另外写检查参数逻辑
+        started = perf_counter()
+        stage = "validation"
 
-        # 类型注解不会自动执行运行时检查
-        if not isinstance(content, str):
-            raise  TypeError(f"工具{call.tool_name}必须返回字符串")
+        try:
+            if call.tool_name not in allowed_tool_names:
+                        raise PermissionError(f"本次执行不允许使用工具：{call.tool_name}")
+                    
+            tool = self._tools.get(call.tool_name)
+    
+            if tool is None:
+                raise ValueError(f"未注册的工具：{call.tool_name}")
 
-        return ToolMessage(
-            tool_name=call.tool_name,
-            tool_call_id=call.tool_call_id,
-            content=content,
+            # 校验调用 tool 的参数类型和规格是否符合
+            validate_tool_input(
+                arguments=call.tool_input,
+                schema=tool.definition.input_schema
+            )
+
+            stage = "execution"
+            content = await tool.execute(call.tool_input)
+            # tips：直接传入tool_input不会检查参数是否符合input_schema
+            # 需要另外写检查参数逻辑
+
+            stage = "result_validation"
+            # 类型注解不会自动执行运行时检查
+            if not isinstance(content, str):
+                raise TypeError(f"工具{call.tool_name}必须返回字符串")
+
+            message = ToolMessage(
+                tool_name=call.tool_name,
+                tool_call_id=call.tool_call_id,
+                content=content,
+            )
+
+        except EventRecordingError:
+            # 与 Loop 保持一致：记录故障不归类为业务失败。
+            raise
+
+        except Exception as exc:
+            duration_ms = (perf_counter() - started) * 1000
+
+            await recorder.record(
+                "tool.failed",
+                {
+                    "duration_ms": duration_ms,
+                    "stage": stage,
+                    "error_type": type(exc).__name__,
+                    "error_message": str(exc),
+                },
+                step=step,
+                operation_id=operation_id,
+            )
+
+            raise OperationExecutionError(
+                operation_id=operation_id,
+                original_error=exc,
+            ) from exc
+
+        else:
+            duration_ms = (perf_counter() - started) * 1000
+
+        # 放在业务 try/except 外，保存失败直接向上传播。
+        await recorder.record(
+            "tool.succeeded",
+            {
+                "duration_ms": duration_ms,
+                "content": content,
+            },
+            step=step,
+            operation_id=operation_id,
         )
+
+        return message
 
 def validate_tool_input(arguments, schema) -> None:
     validate(instance=arguments, schema=schema)
