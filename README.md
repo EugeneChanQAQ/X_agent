@@ -2,15 +2,15 @@
 
 一个用 Python 从零构建的个人 Agent Harness 项目。
 
-当前已实现 **单 Agent 工具调用、多轮对话、会话历史持久化、Run 执行记录持久化、Run 生命周期与模型调用事件记录、网页搜索和网页正文读取**，并提供终端演示入口。业务方向是个人交易研究助手；目前已跑通“搜索 → 选择链接 → 阅读正文 → 回答”的基本流程，实时行情和完整领域研究分析流程尚未实现。
+当前已实现 **单 Agent 工具调用、多轮对话、会话历史持久化、Run 执行记录持久化、Run 生命周期及模型／工具调用事件记录、网页搜索和网页正文读取**，并提供终端演示入口。业务方向是个人交易研究助手；目前已跑通“搜索 → 选择链接 → 阅读正文 → 回答”的基本流程，实时行情和完整领域研究分析流程尚未实现。
 
-进度核对日期：2026-12-07。**事件模型、存储和 RunRecorder 已完成，Runtime 生命周期事件及专项测试已接入，Loop 已记录模型调用的开始、结果、耗时和失败关联。** 演示入口通过同一个 Recorder 将 Run 与模型调用事件保存到 JSONL。本次完整回归共 **153 个正式测试通过**；下一步是接入 ToolExecutor 的工具事件，并补齐 Loop 和工具事件的专项回归测试。
+进度核对日期：2026-12-07。**Runtime、Loop 和 ToolExecutor 已通过同一个 RunRecorder 记录 Run、模型调用和工具调用事件，演示入口保存到 JSONL。** 工具事件覆盖输入、结果、耗时、三个失败阶段及失败调用关联。本次完整回归共 **179 个正式测试通过**，新增 Loop 事件测试 13 个、ToolExecutor 事件测试 12 个，以及“搜索成功后阅读失败”的文件重载测试 1 个。文件重载测试使用真实工具实现与模拟 HTTP 响应，覆盖同轮／跨轮调用和两类阅读失败；真实服务入口验收仍待进行。
 
 ## 当前能力
 
 - **模型接入**：通过 `DeepSeekProvider` 转换内部请求与响应，异步调用模型；当前使用非流式响应。
 - **执行循环**：根据模型响应执行工具，并把结果加入下一轮上下文；支持步数上限和输出截断停止。
-- **工具执行**：注册工具、检查本次允许使用的工具、使用 JSON Schema 校验参数，并关联调用与结果。
+- **工具执行**：注册工具、检查本次允许使用的工具、使用 JSON Schema 校验参数及检查返回值类型；记录开始、结果、耗时和失败阶段，并关联调用与结果。
 - **时间工具**：演示入口已注册 `get_current_time`，可按指定时区返回带时区偏移的当前日期和时间。
 - **网页搜索**：演示入口已注册 `web_search`，通过 Tavily 搜索接口返回标题、URL 和内容摘要；不读取网页全文，也不请求搜索服务生成答案。
 - **网页阅读**：演示入口已注册 `read_web`，通过 Tavily Extract 提取单个 URL 的 Markdown 正文，默认最多返回前 12,000 个字符，并标明是否截断。模型可以自行选择搜索结果中的链接继续阅读，也可以直接阅读用户提供的 URL。
@@ -18,12 +18,13 @@
 - **会话持久化**：`JsonSessionStore` 保存固定会话，重启后加载历史；支持 `/clear` 清空历史和 `/exit` 退出。
 - **Run 持久化**：`JsonRunStore` 按 `run_id` 保存执行状态、所属 `session_id`、原始请求快照，以及结果或错误；支持按 ID 读取。
 - **内存存储**：保留 `MemoryStore`，读写使用深拷贝，供测试和内存运行场景使用；它保存 RunRecord，不是 Agent 的长期记忆模块。
-- **执行事件模型**：已定义 Run、模型调用和工具调用的八种事件数据结构，支持字段校验和 JSON 序列化；Runtime 和 Loop 已自动生成 Run 与模型调用事件，工具事件尚未接入。
+- **执行事件模型**：已定义 Run、模型调用和工具调用的八种事件数据结构，支持字段校验和 JSON 序列化；Runtime、Loop 和 ToolExecutor 已自动生成对应事件。
 - **模型调用追踪**：Loop 为每次模型调用分配独立的 `operation_id` 和递增的 `step`，记录响应内容、工具调用请求、可用的用量信息及耗时；模型失败时，将原始错误和失败调用标识传回 Runtime。
+- **工具调用追踪**：Executor 为每次工具调用生成独立的 `operation_id`，沿用提出该调用的模型轮次 `step`；在校验前记录输入，成功后保存返回内容，失败时记录阶段和原始异常。后续调用失败时，已保存的工具结果仍可从事件中读取。
 - **事件记录器**：`RunRecorder` 按新 Run 创建，绑定执行 ID 与事件存储，生成序号和 UTC 时间；追加失败后禁止继续使用，写入期间取消则保留取消信号向上传播。
-- **执行事件存储**：`MemoryEventStore` 提供内存追加与读取，`JsonEventStore` 按 Run 追加保存 JSONL 文件并支持重新加载；演示入口已将文件存储注入 Runtime，保存 Run 生命周期和模型调用事件。
+- **执行事件存储**：`MemoryEventStore` 提供内存追加与读取，`JsonEventStore` 按 Run 追加保存 JSONL 文件并支持重新加载；演示入口已将文件存储注入 Runtime，保存 Run 生命周期、模型和工具调用事件。
 
-已完成的演进顺序：最小执行闭环 → 时间工具 → 多轮会话 → 会话历史持久化 → Run 执行记录持久化 → 网页搜索 → 网页阅读及工具回归测试 → 执行事件模型与回归测试 → 事件存储与回归测试 → RunRecorder 与回归测试 → Runtime 生命周期事件与回归测试 → Loop 模型事件接入。工具调用事件、完整失败过程还原、检查点和中断续跑尚未实现。
+已完成的演进顺序：最小执行闭环 → 时间工具 → 多轮会话 → 会话历史持久化 → Run 执行记录持久化 → 网页搜索 → 网页阅读及工具回归测试 → 执行事件模型与回归测试 → 事件存储与回归测试 → RunRecorder 与回归测试 → Runtime 生命周期事件与回归测试 → Loop 模型事件接入 → ToolExecutor 工具事件接入 → 模型／工具事件专项回归与失败过程文件重载验收。事件链路的真实服务入口验收仍待进行，检查点和中断续跑尚未实现。
 
 ## 架构
 
@@ -47,6 +48,7 @@ flowchart TD
     end
     Runtime --> Loop
     Loop --> Recorder
+    Executor --> Recorder
     Provider --> Model["DeepSeek 模型服务"]
     Executor --> TimeTool["CurrentTimeTool：查询指定时区时间"]
     Executor --> SearchTool["WebSearchTool：查询网页标题、链接和摘要"]
@@ -63,13 +65,13 @@ flowchart TD
 | AgentRuntime | 为每次 Run 创建 Recorder 并传入 Loop；保存生命周期事件与摘要，解包调用失败并关联原始错误；事件存储异常向外传播 |
 | AgentLoop | 记录模型调用开始、结果与耗时，携带失败调用标识向上传播异常；追加消息、串行执行工具、判断继续或停止 |
 | DeepSeekProvider | 屏蔽供应商请求与响应格式，不负责执行工具或持久化 |
-| ToolExecutor | 检查工具是否允许使用、是否已注册及参数是否合法，然后执行 |
+| ToolExecutor | 记录工具调用开始、输入、结果、耗时和失败阶段；完成权限、注册、参数与返回值校验，传递失败调用标识和原始异常 |
 | WebSearchTool | 调用 Tavily 搜索接口，将结果整理为包含 query 和 results 的 JSON 字符串 |
 | ReadWebTool | 调用 Tavily Extract 接口，检查提取结果并返回正文、来源 URL、字符数及截断标记 |
 | JsonSessionStore | 保存和加载固定会话的 ID、时间戳与有序消息 |
 | JsonRunStore / MemoryStore | 保存和读取 RunRecord，不决定执行状态如何变化 |
-| RunEvent 与各类 EventData | 校验单条事件的公共字段和具体数据；当前自动采集 Run 生命周期与模型调用事件 |
-| OperationExecutionError | 携带失败调用标识和原始异常；Loop 在模型失败事件保存成功后抛出，Runtime 解包后记录失败原因 |
+| RunEvent 与各类 EventData | 校验单条事件的公共字段和具体数据；当前自动采集 Run 生命周期、模型和工具调用事件 |
+| OperationExecutionError | 携带失败调用标识和原始异常；Loop 或 Executor 在相应失败事件保存成功后抛出，Runtime 解包后记录失败原因 |
 | RunRecorder | 绑定一个新 Run，构造事件并分配序号和时间，协调追加及失败后的停用 |
 | JsonEventStore / MemoryEventStore | 按 Run 追加和读取事件，保持追加顺序；不负责分配序号或验证调用配对 |
 
@@ -86,7 +88,7 @@ flowchart TD
 
 ## 执行事件记录进度
 
-本阶段目标：一次任务先搜索成功、再读取网页失败后，仍能从持久化记录中还原调用顺序、搜索结果、失败位置及调用耗时。该场景尚未达到验收标准。
+本阶段目标：一次任务先搜索成功、再读取网页失败后，仍能从持久化记录中还原调用顺序、搜索结果、失败位置及调用耗时。该场景的正式自动回归已通过：真实 WebSearchTool、ReadWebTool 配合模拟 HTTP 响应执行，然后用新建的 JSON Store 实例重载文件。真实服务入口、进程重启和崩溃场景尚未据此完成验收。
 
 | 工作项 | 当前状态 |
 | --- | --- |
@@ -98,17 +100,18 @@ flowchart TD
 | Runtime 的 Run 生命周期事件 | 已接入 `run.started`、`run.finished`，演示入口保存到 JSONL |
 | Runtime 自动事件与保存顺序专项测试 | 已完成，`tests/test_runtime_events.py` 中有 14 个测试，覆盖事件与摘要、存储故障、异常链、取消、隔离及重载 |
 | Loop 的模型调用事件 | 已接入 `model.started`、`model.succeeded`、`model.failed`，记录 step、调用标识、结果、耗时及失败关联 |
-| Loop 模型事件专项回归测试 | 待补齐配对、多轮调用标识、计时边界及模型事件写入故障的正式测试 |
-| ToolExecutor 的工具调用事件 | 未接入，工具输入、结果、耗时和失败阶段尚未自动采集到工具事件 |
-| 失败过程重载与还原验收 | 待工具事件接入后验证 |
+| Loop 模型事件专项回归测试 | 已完成，`tests/test_loop_events.py` 中有 13 个测试，覆盖事件配对、多轮调用、计时、失败关联、存储故障、停止与取消 |
+| ToolExecutor 的工具调用事件 | 已接入 `tool.started`、`tool.succeeded`、`tool.failed`，记录输入、结果、耗时、失败阶段和调用关联 |
+| 工具事件的正式回归测试 | 已完成，`tests/test_tool_executor_events.py` 中有 12 个专项测试；网页工具测试另覆盖参数校验失败事件及零 HTTP 请求 |
+| 失败过程重载与还原验收 | `tests/test_web_tools_integration.py` 已覆盖搜索成功后阅读失败的 JSON 文件重载，包含同轮／跨轮及 HTTP／提取失败 4 种组合；真实入口验收待进行 |
 
 ### RunRecord 与 RunEvent
 
 设计上，一个 Run 对应一个 `RunRecord` 和多条 `RunEvent`，通过 `run_id` 关联。`RunRecord` 保留请求快照、状态和最终结果或错误摘要；`RunEvent` 保存执行过程中逐步发生的事实。
 
-实际执行链通过同一个 Recorder 追加 Run 和模型调用事件。一次模型调用直接给出最终回答、且保存成功时，事件依次为 `run.started`、`model.started`、`model.succeeded`、`run.finished`，序号为 1–4；多轮模型调用会在 Run 开始与结束事件之间增加对应的调用事件。
+实际执行链通过同一个 Recorder 追加 Run、模型和工具调用事件。一次模型调用直接给出最终回答、且保存成功时，事件依次为 `run.started`、`model.started`、`model.succeeded`、`run.finished`，序号为 1–4；多轮模型或工具调用会在 Run 开始与结束事件之间增加对应的调用事件。
 
-模型事件已经保留响应和模型提出的工具调用，但尚未保存工具执行结果。失败 Run 的 `result` 仍为 `None`，中途成功取得的工具结果尚不能通过自动记录的事件找回。
+模型事件保留响应和提出的工具调用，`tool.started` 保存工具名称、调用 ID 与输入，`tool.succeeded` 保存返回内容。失败 Run 的 `result` 仍为 `None`，但中途已成功保存的工具结果可以通过 `list_events(run_id)` 找回；当前没有自动整理事件的查询界面或恢复执行能力。
 
 ### 公共字段
 
@@ -143,7 +146,7 @@ Run 级事件的 `step` 和 `operation_id` 必须为空；模型和工具调用�
 
 `ModelSucceededData` 复用 `LLMResponse` 的响应校验规则，工具调用列表复用 `ToolCall`。`model.succeeded` 表示一次模型调用成功返回，并不表示整个 Run 已完成；模型提出工具调用时也属于此类事件。`usage=None` 表示没有取得用量信息。`finish_reason="length"` 允许 `content=None` 和空工具调用列表，以兼容当前 Provider 对截断响应的处理。
 
-工具失败阶段限定为 `validation`、`execution` 和 `result_validation`，分别用于记录执行器调用前检查、工具实际执行、执行器返回值检查的失败。当前仅定义了这些字段，实际采集和错误归类尚未接入。
+工具失败阶段限定为 `validation`、`execution` 和 `result_validation`，Executor 已按阶段自动采集：权限、注册和参数校验属于 `validation`；`tool.execute()` 抛出的异常属于 `execution`；返回值类型检查与 `ToolMessage` 构造属于 `result_validation`。具体工具内部的输入检查或响应解析发生在 `execute()` 内，因此失败时也归入 `execution`。
 
 Run 结束事件校验状态与原因的对应关系：
 
@@ -153,7 +156,7 @@ Run 结束事件校验状态与原因的对应关系：
 | `stopped` | `max_steps`、`output_truncated` | 不得携带失败调用标识或错误信息 |
 | `failed` | `error` | 必须提供非空白的 `error_type` 和非 `None` 的 `error_message`；后者允许空字符串 |
 
-`run.finished` 顶层的 `operation_id` 仍为空；`data.failed_operation_id` 用于引用导致失败的调用。模型失败事件保存成功后，Loop 抛出携带调用标识及原始异常的 `OperationExecutionError`；Runtime 解包后填写失败调用 ID，并在结束事件与 Run 摘要中保留原始异常类型和消息。当前工具失败尚未携带调用标识，因此对应字段仍为 `None`。`error` 是异常退出的停止原因，现有 `LoopResult.stop_reason` 仍只用于正常返回的三种情况。
+`run.finished` 顶层的 `operation_id` 仍为空；`data.failed_operation_id` 用于引用导致失败的调用。模型或工具失败事件保存成功后，Loop 或 Executor 抛出携带调用标识及原始异常的 `OperationExecutionError`；Runtime 解包后填写失败调用 ID，并在结束事件与 Run 摘要中保留原始异常类型和消息。无法关联具体调用的普通执行异常仍使用 `None`。`error` 是异常退出的停止原因，现有 `LoopResult.stop_reason` 仍只用于正常返回的三种情况。
 
 ### 事件存储
 
@@ -187,7 +190,7 @@ JSONL 使用 UTF-8 编码，每条事件占一个物理行并以换行符结束�
 ```text
 保存 running RunRecord
 → 保存 run.started
-→ 执行 Loop，按模型调用追加 model.* 事件
+→ 执行 Loop，按模型和工具调用追加 model.*、tool.* 事件
 → 保存 run.finished
 → 保存最终 RunRecord
 → 返回
@@ -222,19 +225,52 @@ RunRecord 与事件文件没有跨文件事务。`running` 只表示摘要尚未
 ```
 
 - `duration_ms` 覆盖完整的 `generate()`，包括请求转换、模型请求和响应解析，不包含事件持久化时间；底层 SDK 的重试未拆成独立事件。
-- `model.succeeded` 保存 `finish_reason`、`content`、工具调用列表和 `usage`；没有用量信息时保留 `None`。`finish_reason="length"` 仍属于模型调用成功，随后 Run 以 `output_truncated` 停止，截断响应不加入消息历史。
+- `model.succeeded` 保存 Provider 解析后的 `finish_reason`、`content`、工具调用列表和 `usage`；没有用量信息时保留 `None`。`finish_reason="length"` 仍属于模型调用成功，但当前 Provider 会清空其正文和工具调用列表；事件保留截断标记与用量，随后 Run 以 `output_truncated` 停止，截断响应不加入消息历史。
 - `model.started` 保存失败时不会调用 Provider；成功事件保存失败时不会继续执行工具或请求下一轮模型。结果事件的保存位于 Provider 的业务 `try/except` 外，避免把存储故障误记为模型失败。
 - Provider 的普通异常会生成 `model.failed`，之后以 `raise ... from exc` 保留异常原因。`EventRecordingError` 直接传播；模型调用取消时传播 `CancelledError`，不会补写模型失败或 Run 结束事件。
-- 工具执行在模型调用异常处理范围之外，工具失败不会生成 `model.failed`。ToolExecutor 尚未记录自己的事件，仍是下一步的接入点。
+- 工具执行在模型调用异常处理范围之外，工具失败不会生成 `model.failed`；工具自己的开始和结束事件由 ToolExecutor 记录。
+
+### ToolExecutor 工具事件与异常边界
+
+`ToolExecutor.execute(call, *, allowed_tool_names, recorder, step)` 接收 Loop 传入的同一个 Recorder 和当前轮次，每次生成独立的 `operation_id`。同一轮的多个工具共享 `step`，但各自使用不同的调用标识；`tool_call_id` 保留模型响应中的工具调用 ID，用于关联返回给模型的 `ToolMessage`。
+
+```text
+保存 tool.started
+→ 开始 perf_counter() 计时
+→ validation：权限、注册与 JSON Schema 参数校验
+→ execution：await tool.execute(call.tool_input)
+→ result_validation：检查返回值为字符串，构造 ToolMessage
+→ 停止计时
+  ├─ 成功：保存 tool.succeeded，再返回 ToolMessage
+  └─ 业务失败：保存 tool.failed，再抛出 OperationExecutionError
+```
+
+- 开始事件在权限和参数校验之前保存，因此被拒绝的调用也有事件；保存失败时不会执行工具。
+- `duration_ms` 覆盖上述三个阶段，不包含开始或结束事件的存储时间。成功事件保存实际返回内容，空字符串也是合法结果。
+- 业务失败记录当前 `stage`、原始异常类型和消息；包装异常通过 `raise ... from exc` 保留原因，Runtime 将失败关联到该工具调用。
+- 成功事件的保存位于业务 `try/except` 外。若保存失败，Loop 不会追加这次结果或继续执行后续工具／模型，也不会生成伪造的 `tool.failed`。
+- 失败事件保存错误会直接传播，保留原始业务异常上下文；`EventRecordingError` 和取消信号不归类为普通工具失败。取消可能只留下开始事件。
+
+一次模型请求一个工具、工具成功、下一轮模型给出回答时，事件示例如下。A、B、C 表示不同的调用 ID：
+
+```text
+seq=1  run.started
+seq=2  model.started     step=1  operation_id=A
+seq=3  model.succeeded   step=1  operation_id=A
+seq=4  tool.started      step=1  operation_id=B
+seq=5  tool.succeeded    step=1  operation_id=B
+seq=6  model.started     step=2  operation_id=C
+seq=7  model.succeeded   step=2  operation_id=C
+seq=8  run.finished
+```
 
 ### 接下来完成的工作
 
-1. **补齐 Loop 专项回归测试**：固定模型事件配对、多轮 step 与调用标识、耗时、失败引用和异常链；覆盖三种模型事件的写入失败及取消路径。
-2. **接入 ToolExecutor 的工具事件**：Loop 传入同一个 Recorder 和当前 step；Executor 为每次工具调用生成独立调用标识，在权限和参数校验前记录开始事件，随后记录结果、耗时或失败阶段。业务失败通过 `OperationExecutionError` 交给 Runtime，事件保存故障直接传播。
-3. **补齐工具事件测试并适配现有调用方**：覆盖 `validation`、`execution`、`result_validation` 三个阶段，以及工具事件写入失败；直接调用 Executor 的测试需传入 Recorder、step，并检查包装异常中的原始错误。
-4. **完成失败验收**：验证“搜索成功 → 阅读失败”后重新打开存储，仍可查询搜索结果、失败调用和耗时；同时覆盖事件写入失败、同一步多个工具中途失败及调用未结束的情况。
+1. **进行真实入口验收**：自动回归已覆盖模型和工具事件，以及“搜索成功 → 阅读失败”的文件重载；使用真实服务运行入口，核对落盘事件和终端结果，单独记录服务差异及执行证据。
+2. **确定错误恢复策略**：区分可以反馈给模型的工具错误和必须终止 Run 的错误，明确错误消息、允许重试的条件及事件语义。
+3. **增加执行控制**：在既有回归保护下设计统一超时、可记录的取消状态和调用预算，再考虑检查点与中断恢复。
 
-Loop 已遵循“调用前保存开始事件、进入下一步前保存结果事件”的顺序，ToolExecutor 接入时沿用该约定；事件保存失败应停止推进，并与业务调用失败区分。开始和结束是否配对、失败引用是否指向已有调用，仍需结合整组事件检查。只有开始而没有结束的调用记录表示结果未知，不能据此判断未执行或可以安全重试。
+Loop 和 ToolExecutor 均遵循“调用前保存开始事件、进入下一步前保存结果事件”的顺序；事件保存失败会停止推进，并与业务调用失败区分。开始和结束是否配对、失败引用是否指向已有调用，仍需结合整组事件检查。只有开始而没有结束的调用记录表示结果未知，不能据此判断未执行或可以安全重试。
 
 ## 已注册工具
 
@@ -260,7 +296,7 @@ Loop 已遵循“调用前保存开始事件、进入下一步前保存结果事
 | --- | --- | --- |
 | `data/session.json` | 会话 ID、创建/更新时间、已提交的完整消息历史 | 首次初始化、正常完成一轮并保存历史、执行 `/clear` 时更新 |
 | `data/runs/{run_id}.json` | 当次 Run 的请求快照、状态、结果或错误 | 先写 `running`，结束后以最终记录覆盖同一个文件 |
-| `data/events/{run_id}.jsonl` | 当次 Run 的生命周期事件 | 开始时追加 `run.started`，正常完成、停止或业务失败时追加 `run.finished`；存储故障或取消可能中断记录 |
+| `data/events/{run_id}.jsonl` | 当次 Run 的生命周期、模型和工具调用事件 | 按实际执行顺序追加 `run.*`、`model.*` 和 `tool.*`；存储故障或取消可能中断记录 |
 
 - 启动时加载已有会话；会话文件不存在则创建空会话。文件损坏或不可读时明确报错并结束启动，不会静默覆盖为空会话。
 - 仅 `completed` 且会话保存成功的轮次进入后续上下文；`failed`、`stopped` 或存储异常都保留此前历史。
@@ -332,7 +368,7 @@ uv run python demo.py
 
 一次模型调用直接给出正常回答且保存成功后，可用终端显示的 `run_id` 核对 `data/runs/{run_id}.json` 与 `data/events/{run_id}.jsonl`：摘要应为 `completed`，事件依次为 `run.started`、`model.started`、`model.succeeded`、`run.finished`，序号为 1–4。两条模型事件的 `step` 均为 1，`operation_id` 相同；Run 级事件的这两个字段为空。
 
-如果经过多轮模型调用，应看到每轮成对的模型事件，step 递增、不同调用使用不同的 operation_id，所有事件的 seq 连续。模型失败且保存成功时，末尾应是 `model.failed` 和 `run.finished`，结束事件的 `failed_operation_id` 应指向失败模型调用，错误类型和消息应与原始异常一致。连续两次输入会创建不同 Run，各自从序号 1 开始。当前尚无自动生成的 `tool.*` 事件。
+如果经过多轮模型调用，应看到每轮成对的模型事件，step 递增、不同调用使用不同的 operation_id，所有事件的 seq 连续。工具事件沿用提出该调用的模型 step，并使用独立的 operation_id；`tool.started` 保存名称、模型工具调用 ID 和输入，`tool.succeeded` 保存结果。模型或工具失败且保存成功时，末尾应是对应的 `model.failed` 或 `tool.failed`，随后是 `run.finished`；结束事件的 `failed_operation_id` 指向失败调用，错误类型和消息与原始异常一致。连续两次输入会创建不同 Run，各自从序号 1 开始。
 
 这个入口会向模型服务发送真实请求；调用搜索或阅读工具时也会向 Tavily 发送查询或网页 URL，使用相应账户额度。当前每次 Run 的 `max_steps=5`，表示最多请求模型 5 次，并非最多执行 5 次工具调用；工具是否被调用由模型响应决定。
 
@@ -350,7 +386,7 @@ my_harness_system/
 │   │   └── deepseek_provider.py  # DeepSeek 接入
 │   ├── tool/
 │   │   ├── models.py             # 工具定义
-│   │   ├── executor.py           # 工具注册、校验与执行
+│   │   ├── executor.py           # 工具注册、校验、执行与调用事件
 │   │   ├── current_time.py       # 当前时间工具
 │   │   ├── web_search.py         # Tavily 网页搜索工具
 │   │   └── read_web.py           # Tavily 网页正文提取与截断
@@ -371,7 +407,7 @@ my_harness_system/
 ├── data/                         # 运行时生成，Git 忽略
 │   ├── session.json              # 固定会话记录
 │   ├── runs/                     # 每次执行的 JSON 摘要
-│   └── events/                   # 每次执行的 JSONL 生命周期与模型调用事件
+│   └── events/                   # 每次执行的 JSONL 生命周期、模型和工具调用事件
 └── tests/
     ├── harness_test_support.py   # 模拟模型客户端、确定性工具与组装辅助
     ├── test_provider_models.py   # 工具调用数据模型
@@ -383,9 +419,11 @@ my_harness_system/
     ├── test_event_store.py       # 事件追加、重载、隔离与文件故障
     ├── test_run_recorder.py      # 序号、时间、调用标识、失败停用与取消
     ├── test_runtime_events.py    # 生命周期事件、保存顺序、故障与异常链
-    ├── test_web_search.py        # 搜索参数、结果转换与失败处理
-    ├── test_read_web.py          # 网页提取、正文截断与失败处理
-    └── test_web_tools_integration.py # 搜索后阅读及失败 Run 记录
+    ├── test_loop_events.py       # 模型调用事件、计时、失败关联、存储故障与取消
+    ├── test_tool_executor_events.py # 工具事件、三个失败阶段、多工具与存储故障
+    ├── test_web_search.py        # 搜索行为及参数校验失败的工具事件
+    ├── test_read_web.py          # 网页提取行为及参数校验失败的工具事件
+    └── test_web_tools_integration.py # 搜索后阅读、失败 Run 与事件文件重载
 ```
 
 ## 测试
@@ -400,7 +438,7 @@ uv run python -m unittest discover -s tests -v
 make test
 ```
 
-2026-12-07 执行 `.venv/bin/python -B -m unittest discover -s tests -q`，**153 个正式测试全部通过**，其中事件模型测试 29 个、事件存储测试 23 个、Recorder 测试 14 个、Runtime 事件测试 14 个、网页工具相关测试 25 个。这里仅统计仓库内可通过测试发现命令重复运行的用例：
+2026-12-07 执行 `.venv/bin/python -B -m unittest discover -s tests -q`，**179 个正式测试全部通过**。本次新增 26 个测试方法：Loop 事件 13 个、工具事件 12 个、搜索后阅读失败的文件重载 1 个。参数化子用例不额外计数；下表全部用例均已保存到仓库，可通过测试发现命令重复运行：
 
 | 测试文件 | 数量 | 主要覆盖 |
 | --- | --- | --- |
@@ -413,9 +451,11 @@ make test
 | `test_event_store.py` | 23 | 内存深拷贝、追加顺序、第二次追加与重载、Run 隔离、UTF-8 与换行、损坏记录、读写错误及部分写入 |
 | `test_run_recorder.py` | 14 | 序号与 step 区分、UTC 时间、UUID、Run 隔离、数据隔离、校验失败、写入失败后的停用、取消、业务失败事件及 JSONL 重载 |
 | `test_runtime_events.py` | 14 | 生命周期事件与摘要一致性、保存顺序、停止原因、原始错误、Run 隔离、存储故障、异常链、取消、JSON 重载与会话历史保护 |
-| `test_web_search.py` | 10 | 搜索请求与结果转换、数量限制、空结果、参数校验、网络及 HTTP 错误、无效响应 |
-| `test_read_web.py` | 13 | 提取请求、URL 校验、正文截断边界、空正文、HTTP 200 提取失败、网络及 HTTP 错误、无效响应 |
-| `test_web_tools_integration.py` | 2 | 搜索后阅读、工具结果传回模型、完成及失败 Run 保存 |
+| `test_loop_events.py` | 13 | 模型响应与用量、事件配对、多轮调用 ID、计时、原始错误和失败引用、解析失败、三种模型事件写入故障、截断、步数上限、工具失败隔离与取消 |
+| `test_tool_executor_events.py` | 12 | 工具结果与耗时、三个失败阶段、异常链、跨 Run 隔离、同轮多个工具中途失败、三种工具事件写入故障、取消及收尾故障 |
+| `test_web_search.py` | 10 | 搜索请求与结果转换、数量限制、空结果、参数校验失败的工具事件及异常链、网络及 HTTP 错误、无效响应 |
+| `test_read_web.py` | 13 | 提取请求、URL 校验、参数校验失败的工具事件及异常链、正文截断边界、空正文、HTTP 200 提取失败、网络及 HTTP 错误、无效响应 |
+| `test_web_tools_integration.py` | 3 | 搜索后阅读、工具结果传回模型、完成及失败 Run 保存；搜索成功后阅读失败的事件和摘要文件重载 |
 
 测试使用模拟模型客户端、确定性工具、HTTPX `MockTransport` 和临时目录，不读取实际会话文件、不调用真实模型或 Tavily API，也不需要真实密钥。网页工具执行真实的参数处理、请求构造和结果解析逻辑，HTTP 响应由测试提供；网络超时和连接失败通过注入异常验证，不代表测量了真实网络等待时间。重载通过重新创建 Store、Session 等对象验证；取消通过 asyncio 任务取消验证。
 
@@ -423,20 +463,24 @@ make test
 
 `test_runtime_events.py` 通过真实 Runtime、Loop、Provider 和 Executor，搭配模拟模型及可注入故障的存储，验证自动 Run 事件内容、事件／摘要保存顺序、存储错误传播、双重异常链、取消、JSON 重载和事件故障后的会话历史保护。模型失败的测试已适配 `OperationExecutionError`，并检查结束事件保留原始错误类型和消息。
 
-这些测试主要筛选 `run.*` 事件进行断言；虽然执行过程中已生成模型事件，也检查了异常包装中的调用 ID，但仍不能替代 Loop 的完整专项测试。模型事件配对、多轮调用标识、计时边界及模型事件写入故障尚需补齐正式回归用例；完整模型／工具调用配对及失败过程重载尚未验收。
+`test_loop_events.py` 和 `test_tool_executor_events.py` 在公开的 Loop、Executor、Runtime 和 Store 接口上验证模型／工具事件。使用可推进的时钟区分调用耗时与事件存储耗时；故障注入覆盖三种开始／结果事件在追加前报错和追加成功后报错，检查执行停止、摘要保持 running、原始异常链以及未生成伪造的后续事件。取消测试使用有超时保护的 asyncio 同步与清理，不依赖真实等待时长。
+
+`test_web_search.py` 和 `test_read_web.py` 各有一个 Executor 参数校验测试，已传入 Recorder 和 step，检查 `OperationExecutionError.original_error`、异常原因、`tool.started → tool.failed` 配对、step、operation_id、`stage="validation"`，并确认未发送 HTTP 请求。
+
+失败过程重载测试使用真实搜索、阅读工具与模拟 HTTP 响应，覆盖同一轮或跨轮调用中的 HTTP 503 和 HTTP 200 提取失败。工具执行完毕后重新创建 `JsonRunStore` 和 `JsonEventStore`，断言搜索结果仍存在、阅读失败阶段和耗时正确、事件序号连续、调用配对和失败引用准确，且失败后没有继续请求模型。该测试验证文件重载，不代表真实服务、独立进程重启或崩溃恢复已验收。
 
 此前真实调用已完成两项手工验收，并核对了本地 Run 中的工具调用与结果：一次直接调用 `read_web`；一次先调用两次 `web_search`，再调用两次 `read_web`，最终均正常完成。三个被读页面都触发了 12,000 字符截断，模型能够报告截断状态。这仅验证基本工具链可用，不代表回答中的每条结论均已核实，也不代表所有网页均可提取。本次文档更新未重新调用真实模型或 Tavily，也未新增生命周期事件的真实入口验收记录。本地 Run 位于 Git 忽略的 `data/` 中；真实模型终端重启、进程崩溃和断电场景尚未完成端到端验收，尚无系统性的研究任务效果评估。
 
 ## 当前限制
 
-- Runtime 已保存 Run 摘要和生命周期事件，Loop 已记录模型调用事件；ToolExecutor 尚未记录工具调用事件，仍无法从事件中恢复中途成功的工具结果。检查点和中断续跑尚未实现。
-- Runtime 自动事件已有专项回归测试，Loop 模型事件的专项覆盖仍待补齐；RunRecorder 只适用于新 Run 的串行记录，尚无已有序号恢复、并发写入或整组事件一致性校验。
-- 截断响应已保存在 `model.succeeded` 中，但不进入结果消息历史；模型用量按调用记录，可能为 `None`，未汇总到 Run，也未换算成本，因此现有记录不是完整调用审计或成本追踪。
+- Runtime、Loop 和 ToolExecutor 已记录完整执行链中的对应事件；成功保存的中间工具结果可以从事件中读取，但没有自动整理调用过程的界面、摘要修复、检查点或中断续跑。
+- Runtime、Loop 和 ToolExecutor 已有事件回归测试，具体搜索／阅读失败场景已通过模拟 HTTP 的文件重载验收；真实服务和进程故障验收仍待进行。RunRecorder 只适用于新 Run 的串行记录，尚无已有序号恢复、并发写入或整组事件一致性校验。
+- 截断状态和用量保存在 `model.succeeded` 中，但当前 Provider 丢弃了截断正文和工具请求，无法从事件恢复它们；模型用量可能为 `None`，未汇总到 Run，也未换算成本，因此现有记录不是完整调用审计或成本追踪。
 - 终端入口使用一个固定会话文件，没有多会话选择或并发写入协调；JSON 存储没有数据库、索引或迁移机制。
 - **上下文与记忆**：每轮发送完整已保存历史，尚无 token 预算、上下文裁剪或摘要。会话历史可以重载，但没有跨会话长期记忆的提取、检索、更新和失效机制。
 - **工具权限与沙盒**：已有工具白名单和参数校验，但工具在主进程中串行执行，没有文件系统、网络或资源隔离，也没有按资源授权或人工审批流程。尚未提供 Shell 或模型生成代码执行工具。
 - **执行控制**：除模型步数限制和网页工具自身的 HTTP 超时外，没有统一的任务总超时、工具调用预算、用量预算或可记录的取消状态；已区分事件记录故障和调用失败，但尚无面向业务恢复的错误分类与重试策略，工具异常会终止本次 Run。
-- **研究能力与产物**：已有搜索摘要和网页正文读取，长网页只返回前一段，尚无续读、行情或领域分析工具。工具结果保存在消息中，没有独立的完整网页快照、研究产物和证据引用管理。
+- **研究能力与产物**：已有搜索摘要和网页正文读取，长网页只返回前一段，尚无续读、行情或领域分析工具。成功的工具结果保存到执行事件，并在继续执行时加入消息上下文；没有独立的完整网页快照、研究产物和证据引用管理。
 - **Agent 配置**：消息模型支持 system 角色，但入口尚未组装固定的 Agent 指令或加载 skills。
 - 没有网页界面、HTTP 服务或用户鉴权；Gateway 目前只有骨架。
 - 尚未实现任务队列、并发协调或独立于会话的长期任务进度管理。
@@ -445,8 +489,8 @@ make test
 
 当前按以下顺序推进运行管理能力：
 
-1. **执行事件记录（当前阶段）**：事件模型、存储、Recorder 和 Runtime 生命周期事件及对应测试已完成，Loop 已接入模型事件。补齐 Loop 专项测试并接入 ToolExecutor 的工具事件，随后验收“搜索成功后阅读失败仍能还原前一步结果”。
-2. **错误处理与执行控制**：区分可反馈给模型的工具错误与必须终止的错误，再加入统一超时、取消和预算。
+1. **执行事件记录（自动回归已完成）**：Runtime、Loop 和 ToolExecutor 均已接入事件并有正式专项测试；“搜索成功后阅读失败仍能还原前一步结果”的文件重载自动验收已通过，继续补充真实入口证据。
+2. **错误处理与执行控制（下一阶段）**：区分可反馈给模型的工具错误与必须终止的错误，再加入统一超时、取消和预算。
 3. **上下文管理**：控制历史消息与工具结果的体积，增加上下文预算、裁剪和摘要。
 4. **检查点与中断恢复**：明确需要保存的执行状态、工具副作用和安全重试规则，再实现续跑。
 

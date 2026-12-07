@@ -4,6 +4,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 from harness.provider.deepseek_provider import DeepSeekProvider
+from harness.provider.models import LLMRequest, Message
 from harness.runtime.event_store import MemoryEventStore
 from harness.runtime.loop import AgentLoop
 from harness.runtime.runtime import AgentRuntime
@@ -86,13 +87,74 @@ class RecordingStore(MemoryStore):
         self.saved.append(record.model_copy(deep=True))
 
 
-def build_runtime(responses, *, tool=None, max_steps=5, store=None):
+def build_runtime(responses, *, tool=None, max_steps=5, store=None, event_store=None):
     client = ScriptedClient(responses)
     tool = tool if tool is not None else EchoTool()
     store = store if store is not None else RecordingStore()
     runtime = AgentRuntime(
         loop=AgentLoop(DeepSeekProvider(client), ToolExecutor([tool]), max_steps),
         store=store,
-        event_store=MemoryEventStore(),
+        event_store=event_store if event_store is not None else MemoryEventStore(),
     )
     return runtime, client, tool, store
+
+
+class FailingEventStore(MemoryEventStore):
+    """在指定事件追加前或追加后报错，仍通过真实 Store 读取结果。"""
+
+    def __init__(self, event_type, *, after_save=False):
+        super().__init__()
+        self.event_type = event_type
+        self.after_save = after_save
+        self.attempted = []
+        self.failure = OSError("模拟事件保存失败")
+
+    async def append(self, event):
+        self.attempted.append(event.model_copy(deep=True))
+        failing = event.event_type == self.event_type
+        if failing and not self.after_save:
+            raise self.failure
+        await super().append(event)
+        if failing:
+            raise self.failure
+
+
+class ManualClock:
+    """可推进的单调时钟，计时断言不依赖机器负载或真实 sleep。"""
+
+    def __init__(self):
+        self.value = 0.0
+
+    def __call__(self):
+        return self.value
+
+    def advance(self, seconds):
+        self.value += seconds
+
+
+class TimedEventStore(MemoryEventStore):
+    def __init__(self, clock):
+        super().__init__()
+        self.clock = clock
+
+    async def append(self, event):
+        # 模拟很慢的事件写入，确保其耗时没有混进调用耗时。
+        self.clock.advance(10.0)
+        await super().append(event)
+
+
+def build_event_runtime(responses, **kwargs):
+    """真实执行链及其公开入口，供模型／工具事件回归共用。"""
+    runtime, client, tool, store = build_runtime(responses, **kwargs)
+    return SimpleNamespace(
+        runtime=runtime,
+        client=client,
+        tool=tool,
+        store=store,
+        events=runtime.event_store,
+        request=LLMRequest(
+            model="test-model",
+            messages=[Message(role="user", content="执行任务")],
+            tools=[tool.definition],
+        ),
+    )

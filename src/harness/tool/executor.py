@@ -59,10 +59,10 @@ class ToolExecutor:
 
         try:
             if call.tool_name not in allowed_tool_names:
-                        raise PermissionError(f"本次执行不允许使用工具：{call.tool_name}")
-                    
+                raise PermissionError(f"本次执行不允许使用工具：{call.tool_name}")
+
             tool = self._tools.get(call.tool_name)
-    
+
             if tool is None:
                 raise ValueError(f"未注册的工具：{call.tool_name}")
 
