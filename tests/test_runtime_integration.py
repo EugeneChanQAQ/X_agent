@@ -80,10 +80,16 @@ class TestRuntimeIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tool.calls, [])
 
     async def test_invalid_tool_arguments_are_rejected_before_execution(self):
-        runtime, _, tool, _ = build_runtime([tool_response(arguments='{"value":42}')])
+        runtime, client, tool, _ = build_runtime(
+            [tool_response(arguments='{"value":42}')], max_steps=1,
+        )
         record = await runtime.run(self.request(tool), session_id="test-session")
-        self.assertEqual(record.status, "failed")
-        self.assertIn("ValidationError", record.error)
+        self.assertEqual(record.status, "stopped")
+        self.assertEqual(record.result.stop_reason, "max_steps")
+        self.assertIsNone(record.error)
+        self.assertEqual(record.result.messages[-1].tool_call_id, "call_1")
+        self.assertIn("$.value", record.result.messages[-1].content)
+        self.assertEqual(len(client.requests), 1)
         self.assertEqual(tool.calls, [])
 
     async def test_tool_exception_is_saved_as_failed(self):

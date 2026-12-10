@@ -8,7 +8,7 @@ from unittest.mock import patch
 from jsonschema.exceptions import ValidationError
 
 from harness.provider.models import ToolCall
-from harness.runtime.errors import OperationExecutionError
+from harness.runtime.errors import OperationExecutionError, ToolInputValidationError
 from harness.runtime.event_store import MemoryEventStore
 from harness.runtime.run_recorder import EventRecordingError, RunRecorder
 from harness.tool.executor import ToolExecutor
@@ -87,6 +87,12 @@ class TestToolExecutorEvents(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(caught.exception.operation_id, loaded[-1].operation_id)
                 self.assertIsInstance(caught.exception.original_error, error_type)
                 self.assertIs(caught.exception.__cause__, caught.exception.original_error)
+                if error_type is ValidationError:
+                    self.assertIsInstance(caught.exception, ToolInputValidationError)
+                    self.assertIn("$.value", caught.exception.model_message)
+                    self.assertIn("string", caught.exception.model_message)
+                else:
+                    self.assertNotIsInstance(caught.exception, ToolInputValidationError)
 
     async def test_execution_failure_preserves_original_error_and_duration(self):
         original = RuntimeError("")
