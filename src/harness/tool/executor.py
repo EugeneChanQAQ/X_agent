@@ -3,11 +3,12 @@
 from typing import Any, Protocol
 
 from jsonschema import validate
+from jsonschema.exceptions import ValidationError
 from time import perf_counter
 
 from harness.provider.models import ToolMessage, ToolCall
 from harness.tool.models import ToolDefinition
-from harness.runtime.errors import OperationExecutionError
+from harness.runtime.errors import OperationExecutionError, ToolInputValidationError
 from harness.runtime.run_recorder import RunRecorder, EventRecordingError
 
 
@@ -56,6 +57,7 @@ class ToolExecutor:
 
         started = perf_counter()
         stage = "validation"
+        input_validation_error: ValidationError | None = None
 
         try:
             if call.tool_name not in allowed_tool_names:
@@ -66,11 +68,16 @@ class ToolExecutor:
             if tool is None:
                 raise ValueError(f"未注册的工具：{call.tool_name}")
 
-            # 校验调用 tool 的参数类型和规格是否符合
-            validate_tool_input(
-                arguments=call.tool_input,
-                schema=tool.definition.input_schema
-            )
+            try:
+                # 校验调用 tool 的参数类型和规格是否符合
+                validate_tool_input(
+                    arguments=call.tool_input,
+                    schema=tool.definition.input_schema
+                )
+
+            except ValidationError as exc:
+                input_validation_error = exc
+                raise
 
             stage = "execution"
             content = await tool.execute(call.tool_input)
@@ -95,6 +102,7 @@ class ToolExecutor:
         except Exception as exc:
             duration_ms = (perf_counter() - started) * 1000
 
+            # 先保存原始失败事实
             await recorder.record(
                 "tool.failed",
                 {
@@ -106,6 +114,19 @@ class ToolExecutor:
                 step=step,
                 operation_id=operation_id,
             )
+
+            # 只有输入校验处明确识别的错误，才使用专用异常。
+            if input_validation_error is not None:
+                raise ToolInputValidationError(
+                    operation_id=operation_id,
+                    original_error=exc,
+                    model_message=(
+                        "工具输入校验失败，工具尚未执行。\n"
+                        f"参数位置：{input_validation_error.json_path}\n"
+                        f"错误原因：{input_validation_error.message}\n"
+                        "请根据工具定义修正参数后重新调用。"
+                    ),
+                ) from exc
 
             raise OperationExecutionError(
                 operation_id=operation_id,

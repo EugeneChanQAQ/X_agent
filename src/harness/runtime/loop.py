@@ -4,7 +4,7 @@ from harness.runtime.models import LoopResult
 from harness.provider.models import LLMRequest, Message, ToolMessage
 from harness.runtime.run_recorder import RunRecorder
 from harness.runtime.run_recorder import EventRecordingError
-from harness.runtime.errors import OperationExecutionError
+from harness.runtime.errors import OperationExecutionError, ToolInputValidationError
 
 class AgentLoop:
     def __init__(self, provider, tool_executor, max_steps: int = 10):
@@ -140,11 +140,18 @@ class AgentLoop:
                 tool_list = response.tool_calls
 
                 for tool_call in tool_list:
-                    tool_message = await self.tool_executor.execute(
-                        tool_call,
-                        allowed_tool_names=allowed_tool_names,
-                        recorder=recorder,
-                        step=step,
+                    try:
+                        tool_message = await self.tool_executor.execute(
+                            tool_call,
+                            allowed_tool_names=allowed_tool_names,
+                            recorder=recorder,
+                            step=step,
+                            )
+                    except ToolInputValidationError as exc:
+                        tool_message = ToolMessage(
+                            tool_name=tool_call.tool_name,
+                            tool_call_id=tool_call.tool_call_id,
+                            content=exc.model_message,
                         )
                     messages.append(tool_message)
 
