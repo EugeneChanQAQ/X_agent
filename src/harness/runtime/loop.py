@@ -7,13 +7,27 @@ from harness.runtime.run_recorder import EventRecordingError
 from harness.runtime.errors import OperationExecutionError, ToolInputValidationError
 
 class AgentLoop:
-    def __init__(self, provider, tool_executor, max_steps: int = 10):
+    def __init__(
+            self, provider,
+            tool_executor,
+            max_steps: int = 10,
+            *,
+            max_tool_calls: int | None = None,
+            ):
         if max_steps <= 0:
             raise ValueError("max_steps 必须大于 0")
+
+        if max_tool_calls is not None and (
+            not isinstance(max_tool_calls, int) or
+            isinstance(max_tool_calls, bool) or
+            max_tool_calls < 0
+        ):
+            raise ValueError("max_tool_calls 必须是非负整数或 None")
 
         self.provider = provider
         self.tool_executor = tool_executor
         self.max_steps = max_steps
+        self.max_tool_calls = max_tool_calls
 
     async def run(
             self,
@@ -27,6 +41,8 @@ class AgentLoop:
         allowed_tool_names = frozenset(
             tool.name for tool in working_request.tools
         )
+
+        used_tool_calls = 0 # 每次 run 重置工具次数
 
         for step in range(1, self.max_steps+1):
             # 用当前消息构建本轮请求
@@ -140,6 +156,21 @@ class AgentLoop:
                 tool_list = response.tool_calls
 
                 for tool_call in tool_list:
+
+                    if (
+                        self.max_tool_calls is not None and
+                        used_tool_calls >= self.max_tool_calls
+                        ):
+                        skipped_message = ToolMessage(
+                            tool_name=tool_call.tool_name,
+                            tool_call_id=tool_call.tool_call_id,
+                            content="本次 Run 的工具调用次数已达上限，此调用已跳过。",
+                        )
+                        messages.append(skipped_message)
+                        continue
+
+                    used_tool_calls += 1
+
                     try:
                         tool_message = await self.tool_executor.execute(
                             tool_call,

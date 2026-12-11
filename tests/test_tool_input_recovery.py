@@ -9,21 +9,8 @@ from jsonschema.exceptions import ValidationError
 from harness.runtime.event_store import MemoryEventStore
 from harness.runtime.run_recorder import EventRecordingError
 from harness_test_support import (
-    EchoTool, FailingEventStore, build_event_runtime, model_response, tool_response,
+    EchoTool, FailingEventStore, build_event_runtime, model_response, tool_batch, tool_response,
 )
-
-
-def tool_batch(*responses):
-    """把若干单次工具请求组成同一条模型响应。"""
-    return model_response(
-        None,
-        reason="tool_calls",
-        calls=[
-            call
-            for response in responses
-            for call in response.choices[0].message.tool_calls
-        ],
-    )
 
 
 class TestToolInputRecovery(unittest.IsolatedAsyncioTestCase):

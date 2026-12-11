@@ -32,6 +32,19 @@ def tool_response(*, arguments='{"value":"证据"}', name="echo", call_id="call_
     return model_response(None, reason="tool_calls", calls=[call])
 
 
+def tool_batch(*responses):
+    """把若干单次工具请求组成同一条模型响应。"""
+    return model_response(
+        None,
+        reason="tool_calls",
+        calls=[
+            call
+            for response in responses
+            for call in response.choices[0].message.tool_calls
+        ],
+    )
+
+
 class ScriptedClient:
     """按顺序返回预设响应，保存发送到模型端的请求快照。"""
 
@@ -87,12 +100,17 @@ class RecordingStore(MemoryStore):
         self.saved.append(record.model_copy(deep=True))
 
 
-def build_runtime(responses, *, tool=None, max_steps=5, store=None, event_store=None):
+def build_runtime(
+    responses, *, tool=None, max_steps=5, max_tool_calls=None, store=None, event_store=None,
+):
     client = ScriptedClient(responses)
     tool = tool if tool is not None else EchoTool()
     store = store if store is not None else RecordingStore()
     runtime = AgentRuntime(
-        loop=AgentLoop(DeepSeekProvider(client), ToolExecutor([tool]), max_steps),
+        loop=AgentLoop(
+            DeepSeekProvider(client), ToolExecutor([tool]),
+            max_steps=max_steps, max_tool_calls=max_tool_calls,
+        ),
         store=store,
         event_store=event_store if event_store is not None else MemoryEventStore(),
     )

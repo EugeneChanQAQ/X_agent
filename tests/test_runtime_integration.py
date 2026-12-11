@@ -2,7 +2,7 @@ import unittest
 
 from harness.provider.models import LLMRequest, Message
 from harness_test_support import (
-    EchoTool, RecordingStore, build_runtime, model_response, tool_response,
+    EchoTool, RecordingStore, build_runtime, model_response, tool_batch, tool_response,
 )
 
 
@@ -45,6 +45,36 @@ class TestRuntimeIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.requests[0]["tools"][0]["function"]["name"], "echo")
         self.assertEqual(request, original)
         self.assertEqual(await store.get(record.run_id), record)
+
+    async def test_tool_call_budget_skips_excess_calls_and_allows_final_answer(self):
+        batch = tool_batch(
+            tool_response(call_id="call_1", arguments='{"value":"第一条结果"}'),
+            tool_response(call_id="call_2", arguments='{"value":"第二条结果"}'),
+            tool_response(call_id="call_3", arguments='{"value":"第三条结果"}'),
+        )
+        runtime, client, tool, _ = build_runtime(
+            [batch, model_response("根据第一条结果完成")],
+            max_tool_calls=1, max_steps=2,
+        )
+
+        record = await runtime.run(self.request(tool), session_id="test-session")
+
+        self.assertEqual(record.status, "completed", record.error)
+        self.assertEqual(record.result.stop_reason, "completed")
+        self.assertEqual(record.result.final_text, "根据第一条结果完成")
+        self.assertEqual(tool.calls, [{"value": "第一条结果"}])
+        self.assertEqual(len(client.requests), 2)
+
+        messages = client.requests[1]["messages"]
+        self.assertEqual([message["role"] for message in messages],
+                         ["user", "assistant", "tool", "tool", "tool"])
+        call_ids = ["call_1", "call_2", "call_3"]
+        self.assertEqual([call["id"] for call in messages[1]["tool_calls"]], call_ids)
+        self.assertEqual([message["tool_call_id"] for message in messages[2:]], call_ids)
+        self.assertEqual(messages[2]["content"], "第一条结果")
+        for skipped in messages[3:]:
+            self.assertIn("上限", skipped["content"])
+            self.assertIn("跳过", skipped["content"])
 
     async def test_max_steps_stops_without_an_extra_model_call(self):
         runtime, client, tool, _ = build_runtime([tool_response()], max_steps=1)
