@@ -335,11 +335,12 @@ class TestRunFinishedData(unittest.TestCase):
         valid_pairs = {
             ("completed", "completed"),
             ("stopped", "max_steps"),
+            ("stopped", "max_tool_calls"),
             ("stopped", "output_truncated"),
             ("failed", "error"),
         }
         for status in ("completed", "stopped", "failed"):
-            for reason in ("completed", "max_steps", "output_truncated", "error"):
+            for reason in ("completed", "max_steps", "max_tool_calls", "output_truncated", "error"):
                 with self.subTest(status=status, stop_reason=reason):
                     data = {"status": status, "stop_reason": reason}
                     if status == "failed":

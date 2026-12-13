@@ -76,6 +76,47 @@ class TestRuntimeIntegration(unittest.IsolatedAsyncioTestCase):
             self.assertIn("上限", skipped["content"])
             self.assertIn("跳过", skipped["content"])
 
+    async def test_tool_call_budget_stops_after_skipping_all_calls_in_next_step(self):
+        first = tool_response(call_id="call_1", arguments='{"value":"第一条结果"}')
+        second = tool_batch(
+            tool_response(call_id="call_2", arguments='{"value":"第二条结果"}'),
+            tool_response(call_id="call_3", arguments='{"value":"第三条结果"}'),
+        )
+        runtime, client, tool, store = build_runtime(
+            [first, second], max_tool_calls=1, max_steps=3,
+        )
+
+        record = await runtime.run(self.request(tool), session_id="test-session")
+
+        self.assertEqual(record.status, "stopped", record.error)
+        self.assertEqual(record.result.stop_reason, "max_tool_calls")
+        self.assertIsNone(record.result.final_text)
+        self.assertIsNone(record.error)
+        self.assertEqual(await store.get(record.run_id), record)
+        self.assertEqual(tool.calls, [{"value": "第一条结果"}])
+        self.assertEqual(len(client.requests), 2)
+
+        # 第二轮跳过的调用保存在 Run 结果中，模型没有第三次请求。
+        messages = record.result.messages
+        self.assertEqual([message.role for message in messages],
+                         ["user", "assistant", "tool", "assistant", "tool", "tool"])
+        self.assertEqual(messages[2].tool_call_id, "call_1")
+        self.assertEqual(messages[2].content, "第一条结果")
+        skipped_ids = ["call_2", "call_3"]
+        self.assertEqual([call.tool_call_id for call in messages[3].tool_calls], skipped_ids)
+        self.assertEqual([message.tool_call_id for message in messages[4:]], skipped_ids)
+        for skipped in messages[4:]:
+            self.assertIn("上限", skipped.content)
+            self.assertIn("跳过", skipped.content)
+
+        events = await runtime.event_store.list_events(record.run_id)
+        tool_events = [event for event in events if event.event_type.startswith("tool.")]
+        self.assertEqual([event.event_type for event in tool_events], ["tool.started", "tool.succeeded"])
+        self.assertEqual(tool_events[0].data["tool_call_id"], "call_1")
+        self.assertEqual(events[-1].event_type, "run.finished")
+        self.assertEqual(events[-1].data["status"], record.status)
+        self.assertEqual(events[-1].data["stop_reason"], record.result.stop_reason)
+
     async def test_max_steps_stops_without_an_extra_model_call(self):
         runtime, client, tool, _ = build_runtime([tool_response()], max_steps=1)
         record = await runtime.run(self.request(tool), session_id="test-session")

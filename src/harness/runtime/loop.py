@@ -155,6 +155,11 @@ class AgentLoop:
             elif response.finish_reason == "tool_calls":
                 tool_list = response.tool_calls
 
+                budget_exhausted_at_start = (
+                    self.max_tool_calls is not None
+                    and used_tool_calls >= self.max_tool_calls
+                )
+
                 for tool_call in tool_list:
 
                     if (
@@ -185,6 +190,13 @@ class AgentLoop:
                             content=exc.model_message,
                         )
                     messages.append(tool_message)
+
+                if budget_exhausted_at_start:
+                    return LoopResult(
+                        messages=messages,
+                        final_text=None,
+                        stop_reason="max_tool_calls",
+                    )
 
         # 超过最大循环次数，返回 LoopResult
         return LoopResult(

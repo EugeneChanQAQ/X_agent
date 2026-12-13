@@ -8,7 +8,7 @@ from harness.provider.models import ToolMessage, Message, LLMRequest
 class LoopResult(BaseModel):
     messages: list[Message | ToolMessage] = Field(min_length=1, description="List of messages in this turn")
     final_text: str | None = Field(default=None, description="Final result of LLM after one turn")
-    stop_reason: Literal["completed", "max_steps", "output_truncated"]
+    stop_reason: Literal["completed", "max_steps", "output_truncated", "max_tool_calls"]
 
     @model_validator(mode="after")
     def final_text_check(self):
@@ -98,9 +98,9 @@ class RunRecord(BaseModel):
             if self.result.stop_reason != "completed":
                 raise ValueError("completed 状态要求 result.stop_reason 为 completed。")
         elif self.status == "stopped":
-            if self.result.stop_reason not in ("max_steps", "output_truncated"):
+            if self.result.stop_reason not in ("max_steps", "output_truncated", "max_tool_calls"):
                 raise ValueError("stopped 状态要求 result.stop_reason 为 "
-                                    "max_steps 或 output_truncated。")
+                                    "max_steps、max_tool_calls 或 output_truncated。")
 
         return self
                     

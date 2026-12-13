@@ -137,6 +137,7 @@ class RunFinishedData(EventData):
     stop_reason: Literal[
         "completed",
         "max_steps",
+        "max_tool_calls",
         "output_truncated",
         "error",
     ]
@@ -158,11 +159,12 @@ class RunFinishedData(EventData):
         elif self.status == "stopped":
             if self.stop_reason not in (
                 "max_steps",
+                "max_tool_calls",
                 "output_truncated",
             ):
                 raise ValueError(
                     "stopped 状态的 stop_reason 必须为 "
-                    "max_steps 或 output_truncated。"
+                    "max_steps、max_tool_calls 或 output_truncated。"
                 )
 
         else:
